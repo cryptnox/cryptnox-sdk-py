@@ -144,6 +144,23 @@ class BasicG1(base.Base):
         cert = mnft_cert_resp[2:]
         return "".join([f"{x:02x}" for x in cert])
 
+    def _require_ed25519_support(self, key_type: KeyType) -> None:
+        """
+        Ensure the card applet is recent enough to perform Ed25519 (EdDSA)
+        operations. Ed25519 support was introduced in applet v2.0.
+
+        :param KeyType key_type: Key type requested for the operation
+        :raises AppletVersionException: If Ed25519 is requested on a pre-2.0 applet
+        """
+        if key_type != KeyType.ED25519:
+            return
+        if not self.applet_version or self.applet_version[0] < 2:
+            version = ".".join(map(str, self.applet_version)) if self.applet_version else "unknown"
+            raise exceptions.AppletVersionException(
+                f"Ed25519 (Solana) operations require applet v2.0 or later, "
+                f"but the card reports v{version}"
+            )
+
     def get_public_key(self, derivation: Derivation, key_type: KeyType = KeyType.K1, path: str = "",
                        compressed: bool = True, hexed: bool = True) -> str:
         if derivation == Derivation.CURRENT_KEY and path:
@@ -158,6 +175,8 @@ class BasicG1(base.Base):
         key_type = KeyType(key_type)
         derivation = Derivation(derivation)
 
+        self._require_ed25519_support(key_type)
+
         if derivation in (Derivation.PINLESS_PATH,
                           Derivation.DERIVE_AND_MAKE_CURRENT):
             raise exceptions.DerivationSelectionException("This operation doesn't support this derivation form")
@@ -167,7 +186,9 @@ class BasicG1(base.Base):
         data = self.connection.send_encrypted(message, binary_path)
 
         result = data.hex() if hexed else data
-        if compressed:
+        # Ed25519 keys are already a raw 32-byte value; compression only applies
+        # to the secp256k1/secp256r1 encoding, so never mangle an Ed25519 key.
+        if compressed and key_type != KeyType.ED25519:
             result = encode_pubkey(result, "bin_compressed").hex()
 
         return result
@@ -587,22 +608,50 @@ class BasicG1(base.Base):
         derivation = Derivation(derivation)
         key_type = KeyType(key_type)
 
+        self._require_ed25519_support(key_type)
+
         if derivation == Derivation.DERIVE_AND_MAKE_CURRENT or \
                 (derivation == Derivation.PINLESS_PATH and key_type == KeyType.R1):
             raise exceptions.DerivationSelectionException("This operation doesn't support this derivation form")
 
-        signal = [0x80, 0xC0, derivation + key_type, 0x01 if filter_eos else 0x00]
+        # P2 selects the signing scheme: 0x03 = EdDSA (Ed25519), otherwise the
+        # EOS filter flag (0x01) or the default ECDSA path (0x00).
+        if key_type == KeyType.ED25519:
+            p2 = 0x03
+        else:
+            p2 = 0x01 if filter_eos else 0x00
+        signal = [0x80, 0xC0, derivation + key_type, p2]
 
         derivation_base = (derivation + key_type) & 0x0F
-        if derivation_base in (1, 2):
-            data += path_to_bytes(path)
+        include_path = derivation_base in (1, 2)
 
-        if pin:
-            data += bytes(pin, 'ascii')
+        if key_type == KeyType.ED25519:
+            # EdDSA data field (docs.cryptnox.com v2.0, SIGN command):
+            #   [2-byte big-endian message length][raw message][path?][PIN]
+            # Ed25519 is pure - the card hashes the raw message internally - so the
+            # length prefix is what delimits the variable-length message from the
+            # trailing path/PIN. The PIN is a fixed 9-byte field right-padded with
+            # 0x00, and is omitted when user-key auth was already performed.
+            payload = len(data).to_bytes(2, "big") + data
+            if include_path:
+                payload += path_to_bytes(path)
+            if pin:
+                payload += pin.encode("ascii").ljust(9, b"\x00")
+            data = payload
+        else:
+            if include_path:
+                data += path_to_bytes(path)
+            if pin:
+                data += bytes(pin, 'ascii')
 
         result = self.connection.send_encrypted(signal, data)
 
-        if not result or result[0] != 0x30:
+        # Ed25519 returns a raw 64-byte R|S signature; k1/r1 return DER (0x30...).
+        if key_type == KeyType.ED25519:
+            valid = bool(result) and len(result) == 64
+        else:
+            valid = bool(result) and result[0] == 0x30
+        if not valid:
             self.auth_type = base.AuthType.NO_AUTH
             raise exceptions.DataException("Invalid data received during signature")
 
