@@ -186,9 +186,10 @@ class BasicG1(base.Base):
         data = self.connection.send_encrypted(message, binary_path)
 
         result = data.hex() if hexed else data
-        # Ed25519 keys are already a raw 32-byte value; compression only applies
-        # to the secp256k1/secp256r1 encoding, so never mangle an Ed25519 key.
-        if compressed and key_type != KeyType.ED25519:
+        # Compression only applies to the secp256k1/secp256r1 encoding. Allowlist
+        # the ECDSA key types so a raw key (Ed25519) or any future key type is
+        # never silently mangled by encode_pubkey.
+        if compressed and key_type in (KeyType.K1, KeyType.R1):
             result = encode_pubkey(result, "bin_compressed").hex()
 
         return result
@@ -198,10 +199,11 @@ class BasicG1(base.Base):
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no seed on the card")
 
-        # Ed25519 has no BIP32 extended-key encoding; the ECDSA p1 mapping below
-        # would otherwise silently return the secp256r1 xpub.
-        if KeyType(key_type) == KeyType.ED25519:
-            raise exceptions.KeySelectionException("Extended public key is not available for Ed25519 keys")
+        # Extended (BIP32) keys exist only for the ECDSA curves. Allowlist them so
+        # Ed25519 (or any future key type) can't silently fall through the p1
+        # mapping below and return the wrong xpub.
+        if KeyType(key_type) not in (KeyType.K1, KeyType.R1):
+            raise exceptions.KeySelectionException("Extended public key is only available for k1/r1 keys")
 
         # Step 1: Try to enable XPUB capability if PUK provided
         if puk:
@@ -593,10 +595,10 @@ class BasicG1(base.Base):
         if self.seed_source == "NO_SEED":
             raise exceptions.SeedException("There is no key on the card")
 
-        # sign_public is ECDSA-only; without this an Ed25519 request is silently
-        # coerced to a K1 signature.
-        if KeyType(key_type) == KeyType.ED25519:
-            raise exceptions.KeySelectionException("sign_public is not supported for Ed25519 keys")
+        # sign_public is ECDSA-only. Allowlist k1/r1 so Ed25519 (or any future key
+        # type) can't be silently coerced into a K1 signature by the p1 mapping.
+        if KeyType(key_type) not in (KeyType.K1, KeyType.R1):
+            raise exceptions.KeySelectionException("sign_public is only supported for k1/r1 keys")
 
         CLA = 0x80
         INS = 0xC6
@@ -624,12 +626,15 @@ class BasicG1(base.Base):
                 (derivation == Derivation.PINLESS_PATH and key_type != KeyType.K1):
             raise exceptions.DerivationSelectionException("This operation doesn't support this derivation form")
 
-        # P2 selects the signing scheme: 0x03 = EdDSA (Ed25519), otherwise the
-        # EOS filter flag (0x01) or the default ECDSA path (0x00).
+        # P2 selects the signing scheme. Allowlist each supported key type so an
+        # unknown/future one raises instead of silently taking the ECDSA path.
         if key_type == KeyType.ED25519:
-            p2 = 0x03
-        else:
+            p2 = 0x03  # EdDSA
+        elif key_type in (KeyType.K1, KeyType.R1):
+            # ECDSA; 0x01 keeps the EOS canonical-signature filter, else 0x00.
             p2 = 0x01 if filter_eos else 0x00
+        else:
+            raise exceptions.KeySelectionException(f"Unsupported key type for signing: {key_type!r}")
         signal = [0x80, 0xC0, derivation + key_type, p2]
 
         derivation_base = (derivation + key_type) & 0x0F
