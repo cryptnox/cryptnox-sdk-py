@@ -198,6 +198,11 @@ class BasicG1(base.Base):
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no seed on the card")
 
+        # Ed25519 has no BIP32 extended-key encoding; the ECDSA p1 mapping below
+        # would otherwise silently return the secp256r1 xpub.
+        if KeyType(key_type) == KeyType.ED25519:
+            raise exceptions.KeySelectionException("Extended public key is not available for Ed25519 keys")
+
         # Step 1: Try to enable XPUB capability if PUK provided
         if puk:
             try:
@@ -588,6 +593,11 @@ class BasicG1(base.Base):
         if self.seed_source == "NO_SEED":
             raise exceptions.SeedException("There is no key on the card")
 
+        # sign_public is ECDSA-only; without this an Ed25519 request is silently
+        # coerced to a K1 signature.
+        if KeyType(key_type) == KeyType.ED25519:
+            raise exceptions.KeySelectionException("sign_public is not supported for Ed25519 keys")
+
         CLA = 0x80
         INS = 0xC6
         P1 = key_type.value if key_type == KeyType.R1 else KeyType.K1.value
@@ -611,7 +621,7 @@ class BasicG1(base.Base):
         self._require_ed25519_support(key_type)
 
         if derivation == Derivation.DERIVE_AND_MAKE_CURRENT or \
-                (derivation == Derivation.PINLESS_PATH and key_type == KeyType.R1):
+                (derivation == Derivation.PINLESS_PATH and key_type != KeyType.K1):
             raise exceptions.DerivationSelectionException("This operation doesn't support this derivation form")
 
         # P2 selects the signing scheme: 0x03 = EdDSA (Ed25519), otherwise the
