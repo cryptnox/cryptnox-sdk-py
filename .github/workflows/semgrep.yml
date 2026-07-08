@@ -80,6 +80,11 @@ jobs:
           SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
       
       - name: Upload Semgrep SARIF to GitHub Security
+        # Best-effort: fails with "Resource not accessible by integration" when
+        # code scanning / GHAS isn't enabled for the repo. Don't sink the job;
+        # the findings gate below is the real pass/fail, and the SARIF is still
+        # kept as a build artifact by the next step.
+        continue-on-error: true
         if: always() && hashFiles('semgrep.sarif') != ''
         uses: github/codeql-action/upload-sarif@99df26d4f13ea111d4ec1a7dddef6063f76b97e9 # v4
         with:
