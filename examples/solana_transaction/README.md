@@ -59,20 +59,34 @@ Airdrop test SOL to the shown address first at [faucet.solana.com](https://fauce
 
 ```python
 import cryptnox_sdk_py
+from cryptnox_sdk_py import exceptions
 from cryptnox_sdk_py.enums import Derivation, KeyType
 
-connection = cryptnox_sdk_py.Connection(0)
-card = cryptnox_sdk_py.factory.get_card(connection)
-card.verify_pin("000000000")
+connection = None
+try:
+    connection = cryptnox_sdk_py.Connection(0)
+    card = cryptnox_sdk_py.factory.get_card(connection)
+    card.verify_pin("000000000")
 
-# Raw 32-byte Ed25519 key (compressed=False is required)
-public_key = card.get_public_key(
-    derivation=Derivation.DERIVE,
-    key_type=KeyType.ED25519,
-    path="m/44'/501'/0'/0'",
-    compressed=False,
-)
+    # Raw 32-byte Ed25519 key (compressed=False is required)
+    public_key = card.get_public_key(
+        derivation=Derivation.DERIVE,
+        key_type=KeyType.ED25519,
+        path="m/44'/501'/0'/0'",
+        compressed=False,
+    )
+except exceptions.AppletVersionException:
+    raise SystemExit("Ed25519 requires a Cryptnox card with applet v2.0+")
+except exceptions.CryptnoxException as error:
+    raise SystemExit(f"Card error: {error}")
+finally:
+    if connection:
+        connection.disconnect()
 ```
+
+> The card calls (`verify_pin`, `get_public_key`, `sign`) all raise
+> `exceptions.CryptnoxException` subclasses — wrap them as above. See
+> `solana_transaction.py` for the full end-to-end handling.
 
 ### 2. Derive the Solana address
 

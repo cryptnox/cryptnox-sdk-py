@@ -42,6 +42,13 @@ class BasicG1(base.Base):
     _PINLESS_FLAG = int("00001000", 2)
     _EXTENDED_PUBLIC_KEY = int("00000100", 2)
 
+    # SIGN command (docs.cryptnox.com v2.0): P2 selects the signing scheme.
+    _SIGN_P2_ECDSA = 0x00
+    _SIGN_P2_EDDSA = 0x03
+    _DER_SEQUENCE_TAG = 0x30           # first byte of a DER-encoded ECDSA signature
+    _ED25519_SIGNATURE_LENGTH = 64     # raw R|S EdDSA signature
+    _SIGN_PIN_FIELD_LENGTH = 9         # SIGN PIN is a fixed 9-byte field, right-padded with 0x00 (spec v2.0)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.user_data = UserData(self, reading_index_offset=1)
@@ -612,7 +619,7 @@ class BasicG1(base.Base):
         return response
 
     def sign(self, data: bytes, derivation: Derivation = Derivation.CURRENT_KEY, key_type: KeyType = KeyType.K1,
-             path: str = "", pin: str = "", filter_eos: bool = False) -> bytes:
+             path: str = "", pin: str = "") -> bytes:
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no key on the card")
 
@@ -622,6 +629,8 @@ class BasicG1(base.Base):
 
         self._require_ed25519_support(key_type)
 
+        # Pin-less path is only valid for the K1 key; everything else (R1,
+        # Ed25519, any future type) is rejected — this != is the allowlist form.
         if derivation == Derivation.DERIVE_AND_MAKE_CURRENT or \
                 (derivation == Derivation.PINLESS_PATH and key_type != KeyType.K1):
             raise exceptions.DerivationSelectionException("This operation doesn't support this derivation form")
@@ -629,10 +638,9 @@ class BasicG1(base.Base):
         # P2 selects the signing scheme. Allowlist each supported key type so an
         # unknown/future one raises instead of silently taking the ECDSA path.
         if key_type == KeyType.ED25519:
-            p2 = 0x03  # EdDSA
+            p2 = BasicG1._SIGN_P2_EDDSA
         elif key_type in (KeyType.K1, KeyType.R1):
-            # ECDSA; 0x01 keeps the EOS canonical-signature filter, else 0x00.
-            p2 = 0x01 if filter_eos else 0x00
+            p2 = BasicG1._SIGN_P2_ECDSA
         else:
             raise exceptions.KeySelectionException(f"Unsupported key type for signing: {key_type!r}")
         signal = [0x80, 0xC0, derivation + key_type, p2]
@@ -640,32 +648,27 @@ class BasicG1(base.Base):
         derivation_base = (derivation + key_type) & 0x0F
         include_path = derivation_base in (1, 2)
 
+        # SIGN data field (docs.cryptnox.com v2.0, SIGN command). Across all
+        # variants the PIN is a trailing fixed 9-byte field right-padded with
+        # 0x00, and is omitted when user-key auth was already performed.
+        #   ECDSA: [32-byte hash][path?][PIN]
+        #   EdDSA: [2-byte big-endian message length][raw message][path?][PIN]
+        # Ed25519 is pure - the card hashes the raw message internally - so the
+        # length prefix delimits the variable-length message from the path/PIN.
         if key_type == KeyType.ED25519:
-            # EdDSA data field (docs.cryptnox.com v2.0, SIGN command):
-            #   [2-byte big-endian message length][raw message][path?][PIN]
-            # Ed25519 is pure - the card hashes the raw message internally - so the
-            # length prefix is what delimits the variable-length message from the
-            # trailing path/PIN. The PIN is a fixed 9-byte field right-padded with
-            # 0x00, and is omitted when user-key auth was already performed.
-            payload = len(data).to_bytes(2, "big") + data
-            if include_path:
-                payload += path_to_bytes(path)
-            if pin:
-                payload += pin.encode("ascii").ljust(9, b"\x00")
-            data = payload
-        else:
-            if include_path:
-                data += path_to_bytes(path)
-            if pin:
-                data += bytes(pin, 'ascii')
+            data = len(data).to_bytes(2, "big") + data
+        if include_path:
+            data += path_to_bytes(path)
+        if pin:
+            data += pin.encode("ascii").ljust(BasicG1._SIGN_PIN_FIELD_LENGTH, b"\x00")
 
         result = self.connection.send_encrypted(signal, data)
 
-        # Ed25519 returns a raw 64-byte R|S signature; k1/r1 return DER (0x30...).
+        # Ed25519 returns a raw R|S signature; k1/r1 return a DER sequence.
         if key_type == KeyType.ED25519:
-            valid = bool(result) and len(result) == 64
+            valid = bool(result) and len(result) == BasicG1._ED25519_SIGNATURE_LENGTH
         else:
-            valid = bool(result) and result[0] == 0x30
+            valid = bool(result) and result[0] == BasicG1._DER_SEQUENCE_TAG
         if not valid:
             self.auth_type = base.AuthType.NO_AUTH
             raise exceptions.DataException("Invalid data received during signature")
