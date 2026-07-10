@@ -66,7 +66,10 @@ connection = None
 try:
     connection = cryptnox_sdk_py.Connection(0)
     card = cryptnox_sdk_py.factory.get_card(connection)
-    card.verify_pin("000000000")
+
+    # Replace with your card's PIN (this is the factory default, for demo only)
+    PIN = "000000000"
+    card.verify_pin(PIN)
 
     # Raw 32-byte Ed25519 key (compressed=False is required)
     public_key = card.get_public_key(
