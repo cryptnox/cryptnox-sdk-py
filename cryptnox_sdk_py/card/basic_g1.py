@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Module containing class for Basic card of 1st generation
+Module containing the class for the Basic card family.
+
+The class is named ``Basic``; ``BasicG1`` is kept as a backwards-compatible
+alias. Both card generations share the same applet identity (``select_apdu``),
+so a single class handles them and version-specific capabilities (e.g. Ed25519
+on applet v2.0+) are gated by a runtime applet-version check.
 """
 from collections import namedtuple
 from typing import (
@@ -25,9 +30,9 @@ from ..enums import (
 )
 
 
-class BasicG1(base.Base):
+class Basic(base.Base):
     """
-    Class containing functionality for Basic cards of the 1st generation
+    Class containing functionality for the Basic card family (all generations).
     """
     select_apdu = [0xA0, 0x00, 0x00, 0x10, 0x00, 0x01, 0x12]
     puk_rule = "12 ASCII characters"
@@ -98,7 +103,7 @@ class BasicG1(base.Base):
 
     @property
     def extended_public_key(self) -> bool:
-        return bool(self._data[1] & BasicG1._EXTENDED_PUBLIC_KEY)
+        return bool(self._data[1] & Basic._EXTENDED_PUBLIC_KEY)
 
     def generate_random_number(self, size: int) -> bytes:
         try:
@@ -124,7 +129,7 @@ class BasicG1(base.Base):
                                                      "generate another one without resetting the card") from error
             raise
 
-        self._data[1] |= BasicG1._SEED_FLAG
+        self._data[1] |= Basic._SEED_FLAG
 
         if result and not self.open:
             self.auth_type = base.AuthType.PIN
@@ -360,7 +365,7 @@ class BasicG1(base.Base):
 
     @property
     def initialized(self) -> bool:
-        return bool(self._data[1] & BasicG1._INITIALIZATION_FLAG)
+        return bool(self._data[1] & Basic._INITIALIZATION_FLAG)
 
     def load_wrapped_seed(self, seed: bytes, pin: str = "") -> None:
         if self.auth_type == base.AuthType.PIN:
@@ -374,7 +379,7 @@ class BasicG1(base.Base):
                                                      "generate another one without resetting the card") from error
             raise
 
-        self._data[1] |= BasicG1._SEED_FLAG
+        self._data[1] |= Basic._SEED_FLAG
 
         if not self.open:
             self.auth_type = base.AuthType.PIN
@@ -391,18 +396,18 @@ class BasicG1(base.Base):
                                                      "generate another one without resetting the card") from error
             raise
 
-        self._data[1] |= BasicG1._SEED_FLAG
+        self._data[1] |= Basic._SEED_FLAG
 
         if not self.open:
             self.auth_type = base.AuthType.PIN
 
     @property
     def pin_authentication(self) -> bool:
-        return bool(self._data[1] & BasicG1._PIN_AUTH_FLAG)
+        return bool(self._data[1] & Basic._PIN_AUTH_FLAG)
 
     @property
     def pinless_enabled(self) -> bool:
-        return bool(self._data[1] & BasicG1._PINLESS_FLAG)
+        return bool(self._data[1] & Basic._PINLESS_FLAG)
 
     def reset(self, puk: str) -> None:
         puk = self.valid_puk(puk)
@@ -434,7 +439,7 @@ class BasicG1(base.Base):
                 raise exceptions.PinAuthenticationException("PIN can't be set without user key.")
             raise
 
-        self._data[1] |= BasicG1._PIN_AUTH_FLAG
+        self._data[1] |= Basic._PIN_AUTH_FLAG
 
     def set_pinless_path(self, path: str, puk: str) -> None:
         """
@@ -474,7 +479,7 @@ class BasicG1(base.Base):
 
             raise
 
-        self._data[1] |= BasicG1._PINLESS_FLAG
+        self._data[1] |= Basic._PINLESS_FLAG
 
     def set_extended_public_key(self, status: bool, puk: str) -> None:
         """
@@ -522,7 +527,7 @@ class BasicG1(base.Base):
             if error.status == 0x6700:
                 raise exceptions.DataValidationException("Invalid data length")
             raise
-        self._data[3] = BasicG1._set_bit(self._data[3], slot - 1)
+        self._data[3] = Basic._set_bit(self._data[3], slot - 1)
 
     def user_key_delete(self, slot: SlotIndex, puk_code: str) -> None:
         puk_code = self.valid_puk(puk_code)
@@ -540,7 +545,7 @@ class BasicG1(base.Base):
                 raise exceptions.DataValidationException("Slot empty")
             raise
 
-        self._data[3] = BasicG1._clear_bit(self._data[3], slot - 1)
+        self._data[3] = Basic._clear_bit(self._data[3], slot - 1)
 
     def user_key_info(self, slot: SlotIndex) -> Tuple[str, str]:
         try:
@@ -638,9 +643,9 @@ class BasicG1(base.Base):
         # P2 selects the signing scheme. Allowlist each supported key type so an
         # unknown/future one raises instead of silently taking the ECDSA path.
         if key_type == KeyType.ED25519:
-            p2 = BasicG1._SIGN_P2_EDDSA
+            p2 = Basic._SIGN_P2_EDDSA
         elif key_type in (KeyType.K1, KeyType.R1):
-            p2 = BasicG1._SIGN_P2_ECDSA
+            p2 = Basic._SIGN_P2_ECDSA
         else:
             raise exceptions.KeySelectionException(f"Unsupported key type for signing: {key_type!r}")
         signal = [0x80, 0xC0, derivation + key_type, p2]
@@ -660,15 +665,15 @@ class BasicG1(base.Base):
         if include_path:
             data += path_to_bytes(path)
         if pin:
-            data += pin.encode("ascii").ljust(BasicG1._SIGN_PIN_FIELD_LENGTH, b"\x00")
+            data += pin.encode("ascii").ljust(Basic._SIGN_PIN_FIELD_LENGTH, b"\x00")
 
         result = self.connection.send_encrypted(signal, data)
 
         # Ed25519 returns a raw R|S signature; k1/r1 return a DER sequence.
         if key_type == KeyType.ED25519:
-            valid = bool(result) and len(result) == BasicG1._ED25519_SIGNATURE_LENGTH
+            valid = bool(result) and len(result) == Basic._ED25519_SIGNATURE_LENGTH
         else:
-            valid = bool(result) and result[0] == BasicG1._DER_SEQUENCE_TAG
+            valid = bool(result) and result[0] == Basic._DER_SEQUENCE_TAG
         if not valid:
             self.auth_type = base.AuthType.NO_AUTH
             raise exceptions.DataException("Invalid data received during signature")
@@ -677,14 +682,14 @@ class BasicG1(base.Base):
 
     @property
     def valid_key(self) -> bool:
-        return bool(self._data[1] & BasicG1._SEED_FLAG)
+        return bool(self._data[1] & Basic._SEED_FLAG)
 
     @staticmethod
     def valid_puk(puk: str, puk_name: str = "puk") -> str:
-        if len(puk) != BasicG1.PUK_LENGTH:
-            raise exceptions.DataValidationException(f"The {puk_name} must have {BasicG1.PUK_LENGTH} "
+        if len(puk) != Basic.PUK_LENGTH:
+            raise exceptions.DataValidationException(f"The {puk_name} must have {Basic.PUK_LENGTH} "
                                                      f"ASCII characters")
-        if not all(ord(c) < BasicG1.MAX_ASCII_LENGTH for c in puk):
+        if not all(ord(c) < Basic.MAX_ASCII_LENGTH for c in puk):
             raise exceptions.DataValidationException(f"The {puk_name} must contain only ASCII characters.")
 
         return puk
@@ -693,11 +698,11 @@ class BasicG1(base.Base):
         """
         Sign random 32 bytes for validation that private key of public key is on the card.
 
-        BasicG1 cards do not support this operation. Use NFT card instead.
+        Basic cards do not support this operation. Use NFT card instead.
 
-        :raises NotImplementedError: BasicG1 cards do not support signature_check
+        :raises NotImplementedError: Basic cards do not support signature_check
         """
-        raise NotImplementedError("BasicG1 cards do not support signature_check")
+        raise NotImplementedError("Basic cards do not support signature_check")
 
     def verify_pin(self, pin: Optional[str] = None) -> Optional[int]:
         apdu = [0x80, 0x20, 0x00, 0x00]
@@ -802,3 +807,8 @@ class BasicG1(base.Base):
 
         self.set_pubexport(status, 1, puk)
         self.clearpubrd = status
+
+
+# Backwards-compatible alias: this class used to be named BasicG1, but it always
+# handled the whole Basic card family regardless of generation.
+BasicG1 = Basic
