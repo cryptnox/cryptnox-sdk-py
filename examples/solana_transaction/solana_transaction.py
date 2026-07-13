@@ -102,10 +102,10 @@ def _rpc(url: str, method: str, params: list) -> Any:
     return data["result"]
 
 
-def get_balance(url: str, address: str) -> float:
-    """Return the balance of *address* in SOL (not lamports)."""
+def get_balance(url: str, address: str) -> int:
+    """Return the balance of *address* in lamports."""
     result = _rpc(url, "getBalance", [address])
-    return result["value"] / LAMPORTS_PER_SOL
+    return result["value"]
 
 
 def get_latest_blockhash(url: str) -> str:
@@ -259,11 +259,11 @@ def run_solana_transaction_example(
         # Step 3: Check balance
         # =====================================================================
         print(f"\n[Step 3] Fetching balance from {url}...")
-        balance = get_balance(url, from_address)
-        print(f"  → Balance: {balance} SOL")
+        balance_lamports = get_balance(url, from_address)
+        print(f"  → Balance: {balance_lamports / LAMPORTS_PER_SOL} SOL")
 
         lamports = int(amount_sol * LAMPORTS_PER_SOL)
-        if int(balance * LAMPORTS_PER_SOL) < lamports + 5_000:
+        if balance_lamports < lamports + 5_000:
             print("  ✗ Error: Not enough funds (need amount + ~5000 lamports fee).")
             print("  ! Airdrop devnet SOL at: https://faucet.solana.com")
             return None

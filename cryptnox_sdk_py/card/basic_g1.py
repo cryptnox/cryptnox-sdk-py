@@ -52,7 +52,6 @@ class Basic(base.Base):
     _SIGN_P2_EDDSA = 0x03
     _DER_SEQUENCE_TAG = 0x30           # first byte of a DER-encoded ECDSA signature
     _ED25519_SIGNATURE_LENGTH = 64     # raw R|S EdDSA signature
-    _SIGN_PIN_FIELD_LENGTH = 9         # SIGN PIN is a fixed 9-byte field, right-padded with 0x00 (spec v2.0)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -212,9 +211,13 @@ class Basic(base.Base):
             raise exceptions.SeedException("There is no seed on the card")
 
         # BIP32 extended public keys are defined for secp256k1 only; the card
-        # rejects any P1 != 0 for the EXTPUB export. Fail fast client-side rather
-        # than surfacing an opaque SW_INCORRECT_P1P2.
-        if KeyType(key_type) != KeyType.K1:
+        # rejects any P1 != 0 for the EXTPUB export. Normalize first so an unknown
+        # int raises KeySelectionException (not a bare ValueError), then allowlist k1.
+        try:
+            key_type = KeyType(key_type)
+        except ValueError as error:
+            raise exceptions.KeySelectionException(f"Unknown key type: {key_type!r}") from error
+        if key_type not in (KeyType.K1,):
             raise exceptions.KeySelectionException("Extended public key is only available for k1 keys")
 
         # Step 1: Try to enable XPUB capability if PUK provided
@@ -607,10 +610,15 @@ class Basic(base.Base):
         if self.seed_source == "NO_SEED":
             raise exceptions.SeedException("There is no key on the card")
 
+        key_type = KeyType(key_type)
+        # Ed25519 (P1=0x20) needs applet v2.0+; raise a clean AppletVersionException
+        # on older cards instead of an opaque card status, matching get_public_key/sign.
+        self._require_ed25519_support(key_type)
+
         CLA = 0x80
         INS = 0xC6
         # P1 selects the curve: k1=0x00, r1=0x10, ed25519=0x20 (all supported).
-        P1 = KeyType(key_type).value
+        P1 = key_type.value
         P2 = 0x00
         DATA = b""
 
@@ -659,7 +667,8 @@ class Basic(base.Base):
         if include_path:
             data += path_to_bytes(path)
         if pin:
-            data += pin.encode("ascii").ljust(Basic._SIGN_PIN_FIELD_LENGTH, b"\x00")
+            # valid_pin() already right-pads the PIN to the fixed 9-byte field.
+            data += pin.encode("ascii")
 
         result = self.connection.send_encrypted(signal, data)
 
