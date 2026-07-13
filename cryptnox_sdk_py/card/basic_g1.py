@@ -109,9 +109,9 @@ class Basic(base.Base):
         try:
             size = int(size)
         except ValueError as error:
-            raise exceptions.DataValidationException("Checksum has to be an integer") from error
-        if 16 > size > 64 or size % 4:
-            raise exceptions.DataValidationException("Checksum value must be between 4 and 8.")
+            raise exceptions.DataValidationException("Random size has to be an integer") from error
+        if not 16 <= size <= 64 or size % 4:
+            raise exceptions.DataValidationException("Random size must be between 16 and 64 bytes, multiple of 4.")
 
         return self.connection.send_encrypted([0x80, 0xD3, size, 0x00], b"")
 
@@ -211,11 +211,11 @@ class Basic(base.Base):
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no seed on the card")
 
-        # Extended (BIP32) keys exist only for the ECDSA curves. Allowlist them so
-        # Ed25519 (or any future key type) can't silently fall through the p1
-        # mapping below and return the wrong xpub.
-        if KeyType(key_type) not in (KeyType.K1, KeyType.R1):
-            raise exceptions.KeySelectionException("Extended public key is only available for k1/r1 keys")
+        # BIP32 extended public keys are defined for secp256k1 only; the card
+        # rejects any P1 != 0 for the EXTPUB export. Fail fast client-side rather
+        # than surfacing an opaque SW_INCORRECT_P1P2.
+        if KeyType(key_type) != KeyType.K1:
+            raise exceptions.KeySelectionException("Extended public key is only available for k1 keys")
 
         # Step 1: Try to enable XPUB capability if PUK provided
         if puk:
@@ -227,8 +227,8 @@ class Basic(base.Base):
                 # If enabling fails, continue anyway - it might already be enabled
                 pass
 
-        # Step 2: Build APDU to get extended public key
-        p1 = 0x00 if key_type == KeyType.K1 else 0x10
+        # Step 2: Build APDU to get extended public key (k1-only, so P1=0x00)
+        p1 = 0x00
         p2 = 0x02  # extended public key (BIP32)
         get_apdu = [0x80, 0xC2, p1, p2]
 
@@ -607,14 +607,10 @@ class Basic(base.Base):
         if self.seed_source == "NO_SEED":
             raise exceptions.SeedException("There is no key on the card")
 
-        # sign_public is ECDSA-only. Allowlist k1/r1 so Ed25519 (or any future key
-        # type) can't be silently coerced into a K1 signature by the p1 mapping.
-        if KeyType(key_type) not in (KeyType.K1, KeyType.R1):
-            raise exceptions.KeySelectionException("sign_public is only supported for k1/r1 keys")
-
         CLA = 0x80
         INS = 0xC6
-        P1 = key_type.value if key_type == KeyType.R1 else KeyType.K1.value
+        # P1 selects the curve: k1=0x00, r1=0x10, ed25519=0x20 (all supported).
+        P1 = KeyType(key_type).value
         P2 = 0x00
         DATA = b""
 
@@ -634,10 +630,8 @@ class Basic(base.Base):
 
         self._require_ed25519_support(key_type)
 
-        # Pin-less path is only valid for the K1 key; everything else (R1,
-        # Ed25519, any future type) is rejected — this != is the allowlist form.
         if derivation == Derivation.DERIVE_AND_MAKE_CURRENT or \
-                (derivation == Derivation.PINLESS_PATH and key_type != KeyType.K1):
+                (derivation == Derivation.PINLESS_PATH and key_type == KeyType.R1):
             raise exceptions.DerivationSelectionException("This operation doesn't support this derivation form")
 
         # P2 selects the signing scheme. Allowlist each supported key type so an
