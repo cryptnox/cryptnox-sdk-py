@@ -68,15 +68,16 @@ jobs:
               print(line)
           " > combined-requirements.txt
 
-          echo "Installing packages to resolve exact versions..."
-          pip install -r combined-requirements.txt --quiet
-
-          echo "Generating resolved lockfile from installed packages..."
-          pip freeze > installed-requirements.txt
+          # Resolve exact transitive versions with uv. pip 26's resolver hits
+          # "resolution-too-deep" on this lower-bound-only graph; uv's PubGrub
+          # resolver handles it and produces a fully pinned lockfile to scan.
+          echo "Resolving exact versions with uv..."
+          python -m pip install --quiet uv
+          uv pip compile combined-requirements.txt --output-file installed-requirements.txt --quiet
 
           echo "Resolved packages (first 10):"
           head -10 installed-requirements.txt
-          echo "Total: $(wc -l < installed-requirements.txt) packages"
+          echo "Total: $(grep -cE '^[A-Za-z0-9]' installed-requirements.txt) packages"
 
       - name: Install OSV-Scanner
         run: |
