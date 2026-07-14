@@ -113,6 +113,9 @@ jobs:
           exit $SCAN_EXIT_CODE
 
       - name: Upload SARIF results to GitHub Security
+        # Best-effort: fails with "code scanning not enabled" on forks/repos
+        # without GHAS. Don't sink the job; the scan result above is the real gate.
+        continue-on-error: true
         if: always() && hashFiles('results.sarif') != ''
         uses: github/codeql-action/upload-sarif@99df26d4f13ea111d4ec1a7dddef6063f76b97e9 # v4
         with:
