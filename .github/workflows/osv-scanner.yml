@@ -94,13 +94,13 @@ jobs:
           echo ""
 
           set +e
-          osv-scanner --lockfile=installed-requirements.txt
+          osv-scanner --config=osv-scanner.toml --lockfile=installed-requirements.txt
           SCAN_EXIT_CODE=$?
           set -e
 
           echo ""
           echo "Generating SARIF report..."
-          osv-scanner --lockfile=installed-requirements.txt --format=sarif --output=results.sarif 2>&1 || {
+          osv-scanner --config=osv-scanner.toml --lockfile=installed-requirements.txt --format=sarif --output=results.sarif 2>&1 || {
             echo "⚠️  SARIF generation encountered issues"
             echo "    Scan results are still valid - see output above"
           }

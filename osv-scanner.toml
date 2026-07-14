@@ -1,0 +1,10 @@
+# OSV-Scanner ignore list.
+# Only dev/CI tooling vulnerabilities with no available fix path belong here.
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-2132"
+# click 8.1.8 is a dev-only transitive dependency, hard-capped by semgrep
+# (`click~=8.1.8`, i.e. <8.2), so it cannot be bumped to the fixed 8.3.3 while
+# semgrep is a dev tool. It is NOT shipped with the SDK — runtime
+# requirements.txt contains no click. No runtime exposure.
+reason = "Dev-only transitive dep pinned by semgrep (click~=8.1.8); not in runtime requirements.txt."
