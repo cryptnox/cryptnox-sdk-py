@@ -31,8 +31,8 @@ def wipe(buf) -> None:
     """Zero every byte of a mutable buffer in place. No-op on None/immutable."""
     if not isinstance(buf, bytearray):
         return
-    for i in range(len(buf)):
-        buf[i] = 0
+    for i, _ in enumerate(buf):
+        buf[i] = 0  # overwrite each byte in place
 
 
 # --- page locking (anti swap-to-disk) --------------------------------------
@@ -52,18 +52,18 @@ if sys.platform == "win32":
 else:
     try:
         _libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
-        _libc.mlock  # probe availability
+        _mlock, _munlock = _libc.mlock, _libc.munlock  # resolve symbols / probe availability
     except (OSError, AttributeError):
-        _libc = None
+        _mlock = _munlock = None
 
     def _lock(addr, size):
-        if _libc is None:
+        if _mlock is None:
             return False
-        return _libc.mlock(ctypes.c_void_p(addr), ctypes.c_size_t(size)) == 0
+        return _mlock(ctypes.c_void_p(addr), ctypes.c_size_t(size)) == 0
 
     def _unlock(addr, size):
-        if _libc is not None:
-            _libc.munlock(ctypes.c_void_p(addr), ctypes.c_size_t(size))
+        if _munlock is not None:
+            _munlock(ctypes.c_void_p(addr), ctypes.c_size_t(size))
 
 
 def _validate(pin, pin_name: str) -> None:
