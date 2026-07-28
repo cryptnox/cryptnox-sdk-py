@@ -76,7 +76,15 @@ class Basic(base.Base):
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no seed on the card")
 
-        message = [0x80, 0xD1, 0x08, 0x00]
+        key_type = KeyType(key_type)
+        self._require_ed25519_support(key_type)
+
+        # DERIVE KEY: P1 = curve/algorithm (KeyType, bits 5-4) | derivation source
+        # (bits 7-6, 0x00 = from master), per the v2.0 command reference.
+        # key_type has to be forwarded: with bit 5 clear the card derives the
+        # secp256k1 key whatever key type the caller asked for, and reports
+        # success either way.
+        message = [0x80, 0xD1, int(key_type), 0x00]
         binary_path = path_to_bytes(path) if path else b""
         self.connection.send_encrypted(message, binary_path)
 
