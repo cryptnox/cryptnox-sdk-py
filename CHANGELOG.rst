@@ -2,6 +2,23 @@
 Changelog
 =========
 
+Unreleased
+------------------------------------------------------------------------------------------------
+
+Fixed
+^^^^^^^
+
+- ``derive()`` now forwards ``key_type`` in the DERIVE KEY P1 instead of hardcoding ``0x08``.
+  ``derive(KeyType.ED25519, ...)`` and ``derive(KeyType.R1, ...)`` previously derived the
+  secp256k1 key and reported success.
+- ``derive()`` raises ``AppletVersionException`` for Ed25519 on a pre-2.0 applet, matching
+  ``get_public_key()`` and ``sign()``.
+
+Added
+^^^^^^^
+
+- ``tests/test_derive.py`` covering the DERIVE KEY P1 encoding
+
 Version 1.0.4 - 2026-04-10
 ------------------------------------------------------------------------------------------------
 

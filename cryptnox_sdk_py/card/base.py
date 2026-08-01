@@ -200,6 +200,9 @@ class Base(metaclass=abc.ABCMeta):
 
         :param KeyType key_type: Key type to do derive on
         :param str path: Path on which to do derivation
+
+        :raises SeedException: There is no seed on the card
+        :raises AppletVersionException: Ed25519 requested on a pre-2.0 applet
         """
 
     @abc.abstractmethod
