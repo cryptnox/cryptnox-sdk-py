@@ -48,6 +48,10 @@ def get_card(connection: Connection, debug: bool = False) -> Base:
                 FirmwareException):
             continue
 
+        # GAP-01: let the connection know the applet version BEFORE any secure
+        # channel opens, so it can decide whether to fold the anti-replay counter
+        # into the MAC (2.0.0+) or use the legacy MAC (1.6.x). See Connection.
+        connection.applet_version = list(applet_version)
         connection.session_public_key = authenticity.session_public_key(connection, debug)
         return card_cls(connection, serial, applet_version, data, debug)
 

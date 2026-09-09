@@ -13,6 +13,7 @@ from contextlib import ContextDecorator
 from time import time, sleep
 from typing import (
     List,
+    Optional,
     Tuple,
     Union
 )
@@ -66,8 +67,20 @@ class Connection(ContextDecorator):
         # every channel MAC (both directions) but never transmitted. A replayed
         # command carries a stale counter -> the MAC no longer matches -> the card
         # rejects it at the MAC (6982), before any decryption.
+        #
+        # Only 2.0.0+ applets fold the counter; 1.6.x applets do not. The applet
+        # version (read at SELECT, stored below) gates it so one SDK talks to both
+        # generations without breaking. See `_uses_mac_counter`.
         self._mac_counter: int = 0
+        self.applet_version: Optional[List[int]] = None
         self._init_reader(index, remote)
+
+    @property
+    def _uses_mac_counter(self) -> bool:
+        """True when the card's applet folds the GAP-01 anti-replay counter into
+        the channel MAC. 2.0.0+ do, 1.6.x do not. Gated on the applet major
+        version (read at SELECT). Unknown version -> assume legacy (no counter)."""
+        return bool(self.applet_version) and self.applet_version[0] >= 2
 
     def _init_reader(self, index: int, remote: bool) -> None:
         retry = 0
@@ -175,11 +188,13 @@ class Connection(ContextDecorator):
 
         self._open_secure_channel()
 
-        # GAP-01: bump the per-session anti-replay counter once per command. The
-        # SAME value authenticates this command and its response (used by both
-        # _encrypt and _decode below). Placed after _open_secure_channel so the
-        # nested mutual-auth send uses counter 1 and this command follows on.
-        self._mac_counter += 1
+        # GAP-01 (2.0.0+ applets only): bump the per-session anti-replay counter
+        # once per command. The SAME value authenticates this command and its
+        # response (used by both _encrypt and _decode below). Placed after
+        # _open_secure_channel so the nested mutual-auth send uses counter 1 and
+        # this command follows on. 1.6.x applets have no counter -> legacy MAC.
+        if self._uses_mac_counter:
+            self._mac_counter += 1
 
         if self.debug:
             # Log APDU header and data length only — the cleartext payload can
@@ -239,10 +254,14 @@ class Connection(ContextDecorator):
                             [0] * 13
         else:
             data_mac_list = [data_rec_length & 0xFF] + [0] * 15
-        # GAP-01: same counter value as the command this answers (bound into the
-        # response MAC), so a replayed response also fails here.
-        ctrblk = self._mac_counter.to_bytes(16, "big")
-        mac_datar = ctrblk + bytes(data_mac_list) + rep_data
+        # GAP-01 (2.0.0+): same counter value as the command this answers (bound
+        # into the response MAC), so a replayed response also fails here. 1.6.x:
+        # legacy MAC.
+        if self._uses_mac_counter:
+            ctrblk = self._mac_counter.to_bytes(16, "big")
+            mac_datar = ctrblk + bytes(data_mac_list) + rep_data
+        else:
+            mac_datar = bytes(data_mac_list) + rep_data
         mac_valr = aes_encrypt(self._mac_key, self._mac_iv, mac_datar)[-16:]
         if mac_valr != rep_mac:
             raise exceptions.CryptnoxException("Error (SCP) : Bad MAC received")
@@ -268,10 +287,14 @@ class Connection(ContextDecorator):
         else:
             cmdh = apdu + [data_length]
             data_mac_list = cmdh + [0] * 11
-        # GAP-01: prepend the current command counter as a 16-byte big-endian
-        # block so a replayed command (stale counter) fails the MAC. Block-aligned.
-        ctrblk = self._mac_counter.to_bytes(16, "big")
-        mac_data = ctrblk + bytes(data_mac_list) + data_enc
+        # GAP-01 (2.0.0+): prepend the current command counter as a 16-byte
+        # big-endian block so a replayed command (stale counter) fails the MAC.
+        # Block-aligned. 1.6.x applets: legacy MAC (no counter block).
+        if self._uses_mac_counter:
+            ctrblk = self._mac_counter.to_bytes(16, "big")
+            mac_data = ctrblk + bytes(data_mac_list) + data_enc
+        else:
+            mac_data = bytes(data_mac_list) + data_enc
         mac_value = aes_encrypt(self._mac_key, self._mac_iv, mac_data)[-16:]
 
         data_apdu = mac_value + data_enc
