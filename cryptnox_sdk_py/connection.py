@@ -62,6 +62,11 @@ class Connection(ContextDecorator):
         self._iv: bytes = b""
         self._mac_iv: bytes = b""
         self._mac_key: bytes = b""
+        # GAP-01 anti-replay: per-session monotonic command counter, folded into
+        # every channel MAC (both directions) but never transmitted. A replayed
+        # command carries a stale counter -> the MAC no longer matches -> the card
+        # rejects it at the MAC (6982), before any decryption.
+        self._mac_counter: int = 0
         self._init_reader(index, remote)
 
     def _init_reader(self, index: int, remote: bool) -> None:
@@ -114,6 +119,7 @@ class Connection(ContextDecorator):
         self._mac_key = b"\x00" * mac_len
         self._iv = b"\x00" * 16
         self._mac_iv = b"\x00" * 16
+        self._mac_counter = 0
         # Mark session as closed so _open_secure_channel will re-negotiate.
         self._aes_key = b""
 
@@ -168,6 +174,12 @@ class Connection(ContextDecorator):
         """
 
         self._open_secure_channel()
+
+        # GAP-01: bump the per-session anti-replay counter once per command. The
+        # SAME value authenticates this command and its response (used by both
+        # _encrypt and _decode below). Placed after _open_secure_channel so the
+        # nested mutual-auth send uses counter 1 and this command follows on.
+        self._mac_counter += 1
 
         if self.debug:
             # Log APDU header and data length only — the cleartext payload can
@@ -227,7 +239,10 @@ class Connection(ContextDecorator):
                             [0] * 13
         else:
             data_mac_list = [data_rec_length & 0xFF] + [0] * 15
-        mac_datar = bytes(data_mac_list) + rep_data
+        # GAP-01: same counter value as the command this answers (bound into the
+        # response MAC), so a replayed response also fails here.
+        ctrblk = self._mac_counter.to_bytes(16, "big")
+        mac_datar = ctrblk + bytes(data_mac_list) + rep_data
         mac_valr = aes_encrypt(self._mac_key, self._mac_iv, mac_datar)[-16:]
         if mac_valr != rep_mac:
             raise exceptions.CryptnoxException("Error (SCP) : Bad MAC received")
@@ -253,7 +268,10 @@ class Connection(ContextDecorator):
         else:
             cmdh = apdu + [data_length]
             data_mac_list = cmdh + [0] * 11
-        mac_data = bytes(data_mac_list) + data_enc
+        # GAP-01: prepend the current command counter as a 16-byte big-endian
+        # block so a replayed command (stale counter) fails the MAC. Block-aligned.
+        ctrblk = self._mac_counter.to_bytes(16, "big")
+        mac_data = ctrblk + bytes(data_mac_list) + data_enc
         mac_value = aes_encrypt(self._mac_key, self._mac_iv, mac_data)[-16:]
 
         data_apdu = mac_value + data_enc
@@ -294,6 +312,10 @@ class Connection(ContextDecorator):
             self._aes_key = session_secrets[:32]
             self._mac_key = session_secrets[32:]
             self._mac_iv = bytes([0] * 16)
+            # GAP-01: fresh session -> anti-replay counter starts at 0; the first
+            # wrapped command (mutual auth, below) bumps it to 1, in lockstep with
+            # the card.
+            self._mac_counter = 0
 
             data = secrets.token_bytes(nbytes=32)
             cmd = [0x80, 0x11, 0, 0]
