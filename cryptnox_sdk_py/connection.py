@@ -80,7 +80,8 @@ class Connection(ContextDecorator):
         """True when the card's applet folds the GAP-01 anti-replay counter into
         the channel MAC. 2.0.0+ do, 1.6.x do not. Gated on the applet major
         version (read at SELECT). Unknown version -> assume legacy (no counter)."""
-        return bool(self.applet_version) and self.applet_version[0] >= 2
+        version = self.applet_version or []
+        return len(version) > 0 and version[0] >= 2
 
     def _init_reader(self, index: int, remote: bool) -> None:
         retry = 0
