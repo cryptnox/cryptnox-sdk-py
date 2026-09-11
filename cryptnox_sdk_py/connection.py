@@ -325,7 +325,6 @@ class Connection(ContextDecorator):
         # next call to _open_secure_channel will start fresh.
         try:
             sess_salt = bytes(rep[:32])
-            self._iv = bytes([1] * 16)
 
             public_key = ec.EllipticCurvePublicKey.from_encoded_point(
                 self.algorithm(), bytes.fromhex(self.session_public_key))
@@ -335,6 +334,12 @@ class Connection(ContextDecorator):
             session_secrets = hashlib.sha512(secret).digest()
             self._aes_key = session_secrets[:32]
             self._mac_key = session_secrets[32:]
+            # Initial encryption IV = first 16 bytes of Kenc, matching the card
+            # (which keeps secret[0..16] of the derived key as its initial IV).
+            # Needed so the mutual-auth challenge decrypts correctly on-card and
+            # the SHA256(Kenc || challenge) proof matches; the rolling IV (= last
+            # MAC) takes over after the first command.
+            self._iv = self._aes_key[:16]
             self._mac_iv = bytes([0] * 16)
             # GAP-01: fresh session -> anti-replay counter starts at 0; the first
             # wrapped command (mutual auth, below) bumps it to 1, in lockstep with
@@ -347,6 +352,14 @@ class Connection(ContextDecorator):
 
             if len(resp) != 32:
                 raise exceptions.CryptnoxException("Bad data during secure channel testing")
+            # Mutual-auth proof (2.0.0+): the card returns SHA256(Kenc || challenge),
+            # bound to the challenge we just sent, proving it holds the session
+            # encryption key. 1.6.x returns raw random -> skip for those.
+            ver = self.applet_version or []
+            if len(ver) > 0 and ver[0] >= 2 \
+                    and hashlib.sha256(self._aes_key + data).digest() != resp:
+                raise exceptions.CryptnoxException(
+                    "Mutual auth failed: bad SHA256(Kenc || challenge)")
         except Exception:
             # Key derivation or channel test failed — clear partial keys so
             # the session is not left in a half-open state.
