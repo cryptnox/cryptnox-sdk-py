@@ -8,6 +8,7 @@ from . import base
 from . import basic_g1
 from .user_data import UserData
 from .. import exceptions
+from .. import secure_pin
 from ..enums import (
     Derivation,
     KeyType,
@@ -58,7 +59,7 @@ class Nft(basic_g1.Basic):
     def generate_random_number(self, size: int) -> bytes:
         raise NotImplementedError("Card doesn't have this functionality")
 
-    def load_seed(self, seed: bytes, pin: str = "") -> None:
+    def load_seed(self, seed: bytes, pin: secure_pin.Pin = "") -> None:
         raise NotImplementedError("Card doesn't have this functionality")
 
     def set_pin_authentication(self, status: bool, puk: str) -> None:

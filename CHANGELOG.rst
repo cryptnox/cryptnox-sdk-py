@@ -5,6 +5,19 @@ Changelog
 Unreleased
 ------------------------------------------------------------------------------------------------
 
+Security
+^^^^^^^^
+
+- Reduced the in-RAM lifetime of the cleartext PIN: it now lives in a single mutable, page-locked
+  ``bytearray`` that is zeroed the instant the operation ends, including on error
+  (``cryptnox_sdk_py.secure_pin``). This reduces exposure; pure Python cannot eliminate it.
+- ``pad_data()`` now returns a ``bytearray`` instead of ``bytes`` so the transport layer can wipe
+  the padded cleartext. Previously ``Connection._encrypt()`` and ``Base.init()`` left an immutable
+  copy of every PIN- and PUK-bearing payload on the heap for the garbage collector.
+- Fixed a PIN written in non-ASCII digits (e.g. ``'١٢٣٤'``) passing validation via
+  ``str.isdigit()`` and then failing with a bare ``ValueError`` instead of
+  ``DataValidationException``.
+
 Fixed
 ^^^^^^^
 
@@ -14,15 +27,32 @@ Fixed
 - ``derive()`` raises ``AppletVersionException`` for Ed25519 on a pre-2.0 applet, matching
   ``get_public_key()`` and ``sign()``.
 
-Added
+Changed
 ^^^^^^^
 
+- **Breaking —** ``decrypt()`` no longer silently ignores ``encrypted_data`` when ``p1 == 0``.
+  The argument is now included in the command payload, so passing it with ``p1 == 0`` raises
+  ``DataValidationException`` on the length check rather than sending a command that quietly
+  discarded it.
+- **Breaking —** ``decrypt()`` now validates its ``pin`` argument like every other PIN-taking
+  method (4-9 digits). It previously accepted any ASCII string of 9 characters or fewer; callers
+  relying on that are now rejected, and the error message differs.
+- ``Base.valid_pin()`` delegates to ``secure_pin.validate()`` so the PIN rule has one definition.
+- The ``pin`` parameter of ``dual_seed_public_key``, ``dual_seed_load``, ``generate_seed``,
+  ``decrypt``, ``load_wrapped_seed``, ``load_seed``, ``sign`` and ``verify_pin`` is annotated
+  ``secure_pin.Pin`` (``str``/``bytes``/``bytearray``); passing ``bytes`` lets a caller keep the
+  cleartext out of the interpreter's string table.
+
+Added
+^^^^^
+
+- ``tests/test_secure_pin.py`` — wipe-on-exit, wipe-on-error, validation and transport-layer
+  coverage for the PIN handling. No card required.
 - ``tests/test_derive.py`` covering the DERIVE KEY P1 encoding
 
 CI
 ^^^
 
-- Added a ``Pytest`` workflow so the test suite actually runs on push
 - Added ``[tool:pytest]`` to ``setup.cfg``: ``pythonpath`` for imports, and a ``hardware`` marker
   skipped by default so card-dependent tests can land without turning CI red
 

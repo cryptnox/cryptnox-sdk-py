@@ -67,19 +67,25 @@ def binary_to_list(data: bytes) -> List[int]:
     return hexadecimal_to_list(data.hex())
 
 
-def pad_data(data: bytes) -> bytes:
+def pad_data(data: bytes) -> bytearray:
     """
-    Pad data with 0s to be length of 128.
+    Pad data with 0s to a multiple of the 16-byte AES block.
+
+    Returns a mutable ``bytearray`` rather than ``bytes`` so the caller can zero
+    it once the ciphertext exists: this buffer holds the cleartext payload, which
+    for PIN-bearing commands is the last reachable copy of the PIN. An immutable
+    ``bytes`` could never be wiped and would sit in the heap until collected.
+    Callers are responsible for wiping it — see ``secure_pin.wipe``.
 
     :param data: Data to be padded.
-    :return: Data padded with 0s with length 128.
-    :rtype: bytes
+    :return: Data padded with 0s to a 16-byte boundary.
+    :rtype: bytearray
     """
     data_array = bytearray(data)
     data_array.append(128)
     while len(data_array) % 16 > 0:
         data_array.append(0)
-    return bytes(data_array)
+    return data_array
 
 
 def remove_padding(data: bytes) -> bytes:

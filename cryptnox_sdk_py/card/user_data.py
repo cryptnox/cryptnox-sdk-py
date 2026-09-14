@@ -62,4 +62,3 @@ class UserData:
                     raise exceptions.DataValidationException("Value to large to write")
 
                 raise
-            index += 1

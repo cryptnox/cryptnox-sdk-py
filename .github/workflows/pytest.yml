@@ -19,15 +19,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install PC/SC headers
-        # pyscard is in install_requires and builds a C extension against
-        # winscard.h; without this the wheel build fails on the runner.
+        # pyscard builds a C extension against winscard.h; without this the
+        # wheel build fails on the runner.
         run: sudo apt-get update && sudo apt-get install -y libpcsclite-dev
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pytest
+          pip install -r requirements.txt
+          pip install pytest
 
       - name: Running the tests
-        # addopts in setup.cfg skips anything marked `hardware`.
-        run: pytest -q
+        run: |
+          pytest tests -q
