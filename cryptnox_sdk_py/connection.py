@@ -283,14 +283,6 @@ class Connection(ContextDecorator):
         # next call to _open_secure_channel will start fresh.
         try:
             sess_salt = bytes(rep[:32])
-            # Intentional protocol quirk: we encrypt the MUTUALLY AUTHENTICATE
-            # challenge with IV = 0x01*16, but the applet decrypts it with
-            # IV = Kenc[:16] (SecureChannel.java:343). The mismatch only corrupts
-            # the challenge's first block, which neither side inspects — the
-            # applet's len==32 check passes because ISO-9797-2 padding lives in
-            # the IV-independent last block. The rolling IV resynchronizes on the
-            # mutual-auth response MAC. Would break if the applet ever validated
-            # the decrypted challenge plaintext.
             self._iv = bytes([1] * 16)
 
             public_key = ec.EllipticCurvePublicKey.from_encoded_point(
