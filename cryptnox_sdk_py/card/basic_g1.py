@@ -20,6 +20,7 @@ from . import base
 from .custom_bits import CustomBits
 from .user_data import UserData
 from .. import exceptions
+from .. import secure_pin
 from ..binary_utils import path_to_bytes, binary_to_list
 from ..cryptos import encode_pubkey
 from ..enums import (
@@ -80,22 +81,24 @@ class Basic(base.Base):
         binary_path = path_to_bytes(path) if path else b""
         self.connection.send_encrypted(message, binary_path)
 
-    def dual_seed_public_key(self, pin: str = "") -> bytes:
+    def dual_seed_public_key(self, pin: secure_pin.Pin = "") -> bytes:
+        apdu = [0x80, 0xD0, 0x04, 0x00]
         if self.auth_type == base.AuthType.PIN:
-            pin = self.valid_pin(pin)
-
-        result = self.connection.send_encrypted([0x80, 0xD0, 0x04, 0x00], pin.encode("ascii"))
+            result = secure_pin.send_with_pin(self.connection, apdu, b"", pin)
+        else:
+            result = self.connection.send_encrypted(apdu, b"")
 
         if len(result) < 65:
             raise exceptions.DataException("Bad data received. Dual seed read card public key")
 
         return result
 
-    def dual_seed_load(self, data: bytes, pin: str = "") -> None:
+    def dual_seed_load(self, data: bytes, pin: secure_pin.Pin = "") -> None:
+        apdu = [0x80, 0xD0, 0x05, 0x00]
         if self.auth_type == base.AuthType.PIN:
-            pin = self.valid_pin(pin)
-
-        self.connection.send_encrypted([0x80, 0xD0, 0x05, 0x00], data + pin.encode("ascii"))
+            secure_pin.send_with_pin(self.connection, apdu, data, pin)
+        else:
+            self.connection.send_encrypted(apdu, data)
 
         if not self.open:
             self.auth_type = base.AuthType.PIN
@@ -114,14 +117,14 @@ class Basic(base.Base):
 
         return self.connection.send_encrypted([0x80, 0xD3, size, 0x00], b"")
 
-    def generate_seed(self, pin: str = "") -> bytes:
-        if self.auth_type != base.AuthType.USER_KEY:
-            pin = self.valid_pin(pin)
-
+    def generate_seed(self, pin: secure_pin.Pin = "") -> bytes:
         message = [0x80, 0xD4, 0x00, 0x00]
 
         try:
-            result = self.connection.send_encrypted(message, pin.encode("ascii"))
+            if self.auth_type != base.AuthType.USER_KEY:
+                result = secure_pin.send_with_pin(self.connection, message, b"", pin)
+            else:
+                result = self.connection.send_encrypted(message, b"")
         except exceptions.GenericException as error:
             if error.status[0] == 0x69 and error.status[1] == 0x86:
                 raise exceptions.KeyAlreadyGenerated("The card already has a key generated\n\nIt is not possible to "
@@ -285,7 +288,8 @@ class Basic(base.Base):
         # Unknown format, return as-is
         return pubkey
 
-    def decrypt(self, p1: int, pubkey: bytes, encrypted_data: bytes = b"", pin: str = "") -> bytes:
+    def decrypt(self, p1: int, pubkey: bytes, encrypted_data: bytes = b"",
+                pin: secure_pin.Pin = "") -> bytes:
 
         # Validate inputs
         if not self.initialized:
@@ -303,51 +307,43 @@ class Basic(base.Base):
         if pubkey[0] != 0x04:
             raise exceptions.DataValidationException("Public key must be in X9.62 uncompressed format (0x04|X|Y)")
 
-        # Prepare data based on P1 and authentication status
-        data = b""
-
-        # Add PIN if provided (right-padded with 0x00 to 9 bytes)
-        if pin:
-            pin_bytes = pin.encode("ascii")
-            if len(pin_bytes) > 9:
-                raise exceptions.DataValidationException("PIN too long (max 9 characters)")
-            pin_padded = pin_bytes + b"\x00" * (9 - len(pin_bytes))
-            data += pin_padded
-
-        # Add public key
-        data += pubkey
-
-        # Add encrypted data if P1=1
         if p1 == 1:
             if not encrypted_data:
                 raise exceptions.DataValidationException("Encrypted data required when P1=1")
-
-            # Check if data length is multiple of 16 bytes (AES block size)
             if len(encrypted_data) % 16 != 0:
                 raise exceptions.DataValidationException("Encrypted data length must be multiple of 16 bytes")
 
-            data += encrypted_data
-
-        # Validate total data length
-        if p1 == 0:
-            # P1 = 0: No user key auth, with PIN: 74 bytes, User key auth, no PIN: 65 bytes
-            expected_length = 74 if pin else 65
-            if len(data) != expected_length:
-                raise exceptions.DataValidationException(
-                    f"Data length incorrect: {len(data)} bytes (expected {expected_length})")
-        else:
-            # P1 = 1: No user key auth, with PIN: at least 74 bytes, User key auth, no PIN: at least 65 bytes
-            min_length = 74 if pin else 65
-            if len(data) < min_length:
-                raise exceptions.DataValidationException(
-                    f"Data length too short: {len(data)} bytes (minimum {min_length})")
-
-        # Send DECRYPT command
+        # The DECRYPT data field is [PIN(9)?][pubkey(65)][ciphertext?]. Build it in
+        # one bytearray and wipe it after sending so the PIN copy is short-lived.
         cmd = [0x80, 0xC4, p1, 0x00]
 
+        def _finish(data):
+            if p1 == 0:
+                expected_length = 74 if pin else 65
+                if len(data) != expected_length:
+                    raise exceptions.DataValidationException(
+                        f"Data length incorrect: {len(data)} bytes (expected {expected_length})")
+            else:
+                min_length = 74 if pin else 65
+                if len(data) < min_length:
+                    raise exceptions.DataValidationException(
+                        f"Data length too short: {len(data)} bytes (minimum {min_length})")
+            return self.connection.send_encrypted(cmd, data)
+
         try:
-            result = self.connection.send_encrypted(cmd, data)
-            return result
+            if pin:
+                with secure_pin.pin_field(pin) as pin_buf:
+                    data = bytearray(pin_buf)
+                    data += pubkey
+                    data += encrypted_data
+                    try:
+                        return _finish(data)
+                    finally:
+                        secure_pin.wipe(data)
+            else:
+                data = bytearray(pubkey)
+                data += encrypted_data
+                return _finish(data)
         except exceptions.GenericException as error:
             if error.status[0] == 0x69 and error.status[1] == 0x85:
                 raise exceptions.SeedException("No seed/key loaded") from error
@@ -370,12 +366,13 @@ class Basic(base.Base):
     def initialized(self) -> bool:
         return bool(self._data[1] & Basic._INITIALIZATION_FLAG)
 
-    def load_wrapped_seed(self, seed: bytes, pin: str = "") -> None:
-        if self.auth_type == base.AuthType.PIN:
-            pin = self.valid_pin(pin) or ""
-
+    def load_wrapped_seed(self, seed: bytes, pin: secure_pin.Pin = "") -> None:
+        apdu = [0x80, 0xD0, 0x06, 0x00]
         try:
-            self.connection.send_encrypted([0x80, 0xD0, 0x06, 0x00], seed + pin.encode("ascii"))
+            if self.auth_type == base.AuthType.PIN:
+                secure_pin.send_with_pin(self.connection, apdu, seed, pin)
+            else:
+                self.connection.send_encrypted(apdu, seed)
         except exceptions.GenericException as error:
             if error.status[0] == 0x69 and error.status[1] == 0x86:
                 raise exceptions.KeyAlreadyGenerated("The card already has a key generated\n\nIt is not possible to "
@@ -387,12 +384,13 @@ class Basic(base.Base):
         if not self.open:
             self.auth_type = base.AuthType.PIN
 
-    def load_seed(self, seed: bytes, pin: str = "") -> None:
-        if self.auth_type == base.AuthType.PIN:
-            pin = self.valid_pin(pin) or ""
-
+    def load_seed(self, seed: bytes, pin: secure_pin.Pin = "") -> None:
+        apdu = [0x80, 0xD0, 0x03, 0x00]
         try:
-            self.connection.send_encrypted([0x80, 0xD0, 0x03, 0x00], seed + pin.encode("ascii"))
+            if self.auth_type == base.AuthType.PIN:
+                secure_pin.send_with_pin(self.connection, apdu, seed, pin)
+            else:
+                self.connection.send_encrypted(apdu, seed)
         except exceptions.GenericException as error:
             if error.status[0] == 0x69 and error.status[1] == 0x86:
                 raise exceptions.KeyAlreadyGenerated("The card already has a key generated\n\nIt is not possible to "
@@ -628,11 +626,10 @@ class Basic(base.Base):
         return response
 
     def sign(self, data: bytes, derivation: Derivation = Derivation.CURRENT_KEY, key_type: KeyType = KeyType.K1,
-             path: str = "", pin: str = "") -> bytes:
+             path: str = "", pin: secure_pin.Pin = "") -> bytes:
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no key on the card")
 
-        pin = self.valid_pin(pin) if pin else ""
         derivation = Derivation(derivation)
         key_type = KeyType(key_type)
 
@@ -662,15 +659,24 @@ class Basic(base.Base):
         #   EdDSA: [2-byte big-endian message length][raw message][path?][PIN]
         # Ed25519 is pure - the card hashes the raw message internally - so the
         # length prefix delimits the variable-length message from the path/PIN.
+        payload = bytearray()
         if key_type == KeyType.ED25519:
-            data = len(data).to_bytes(2, "big") + data
+            payload += len(data).to_bytes(2, "big")
+        payload += data
         if include_path:
-            data += path_to_bytes(path)
-        if pin:
-            # valid_pin() already right-pads the PIN to the fixed 9-byte field.
-            data += pin.encode("ascii")
+            payload += path_to_bytes(path)
 
-        result = self.connection.send_encrypted(signal, data)
+        # Append the fixed 9-byte PIN field (when present) from a locked, wiped
+        # buffer, and zero the whole payload after sending — it also holds the PIN.
+        try:
+            if pin:
+                with secure_pin.pin_field(pin) as pin_buf:
+                    payload += pin_buf
+                    result = self.connection.send_encrypted(signal, payload)
+            else:
+                result = self.connection.send_encrypted(signal, payload)
+        finally:
+            secure_pin.wipe(payload)
 
         # Ed25519 returns a raw R|S signature; k1/r1 return a DER sequence.
         if key_type == KeyType.ED25519:
@@ -707,7 +713,7 @@ class Basic(base.Base):
         """
         raise NotImplementedError("Basic cards do not support signature_check")
 
-    def verify_pin(self, pin: Optional[str] = None) -> Optional[int]:
+    def verify_pin(self, pin: Optional[secure_pin.Pin] = None) -> Optional[int]:
         apdu = [0x80, 0x20, 0x00, 0x00]
         if pin is None:
             try:
@@ -716,10 +722,8 @@ class Basic(base.Base):
             except exceptions.PinException as error:
                 return error.number_of_retries
 
-        pin = self.valid_pin(pin)
-
         try:
-            self.connection.send_encrypted(apdu, pin.encode('ascii'))
+            secure_pin.send_with_pin(self.connection, apdu, b"", pin)
         except exceptions.PinException as error:
             if error.number_of_retries != 0:
                 raise
