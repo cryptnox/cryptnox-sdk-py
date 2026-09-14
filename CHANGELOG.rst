@@ -18,6 +18,15 @@ Security
   ``str.isdigit()`` and then failing with a bare ``ValueError`` instead of
   ``DataValidationException``.
 
+Fixed
+^^^^^^^
+
+- ``derive()`` now forwards ``key_type`` in the DERIVE KEY P1 instead of hardcoding ``0x08``.
+  ``derive(KeyType.ED25519, ...)`` and ``derive(KeyType.R1, ...)`` previously derived the
+  secp256k1 key and reported success.
+- ``derive()`` raises ``AppletVersionException`` for Ed25519 on a pre-2.0 applet, matching
+  ``get_public_key()`` and ``sign()``.
+
 Changed
 ^^^^^^^
 
@@ -39,6 +48,13 @@ Added
 
 - ``tests/test_secure_pin.py`` — wipe-on-exit, wipe-on-error, validation and transport-layer
   coverage for the PIN handling. No card required.
+- ``tests/test_derive.py`` covering the DERIVE KEY P1 encoding
+
+CI
+^^^
+
+- Added ``[tool:pytest]`` to ``setup.cfg``: ``pythonpath`` for imports, and a ``hardware`` marker
+  skipped by default so card-dependent tests can land without turning CI red
 
 Version 1.0.4 - 2026-04-10
 ------------------------------------------------------------------------------------------------
