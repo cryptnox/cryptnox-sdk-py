@@ -19,6 +19,13 @@ Added
 
 - ``tests/test_derive.py`` covering the DERIVE KEY P1 encoding
 
+CI
+^^^
+
+- Added a ``Pytest`` workflow so the test suite actually runs on push
+- Added ``[tool:pytest]`` to ``setup.cfg``: ``pythonpath`` for imports, and a ``hardware`` marker
+  skipped by default so card-dependent tests can land without turning CI red
+
 Version 1.0.4 - 2026-04-10
 ------------------------------------------------------------------------------------------------
 

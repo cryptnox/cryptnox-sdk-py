@@ -3,17 +3,14 @@
 Regression check for DERIVE KEY (0xD1): P1 must carry the requested key type.
 
 A hardcoded P1 made the card derive the secp256k1 key for every key type while
-still reporting success, so the failure is silent on real hardware. Run with
-``pytest tests`` or ``python tests/test_derive.py``.
+still reporting success, so the failure is silent on real hardware.
+
+Run with ``pytest`` from the repository root; ``pythonpath`` in ``setup.cfg``
+puts the checkout on the import path.
 """
-import os
-import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-
-from cryptnox_sdk_py import exceptions                 # noqa: E402
-from cryptnox_sdk_py.card.basic_g1 import Basic        # noqa: E402
-from cryptnox_sdk_py.enums import KeyType              # noqa: E402
+from cryptnox_sdk_py import exceptions
+from cryptnox_sdk_py.card.basic_g1 import Basic
+from cryptnox_sdk_py.enums import KeyType
 
 
 class _FakeConnection:
