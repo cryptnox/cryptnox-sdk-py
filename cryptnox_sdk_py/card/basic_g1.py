@@ -81,7 +81,7 @@ class Basic(base.Base):
         binary_path = path_to_bytes(path) if path else b""
         self.connection.send_encrypted(message, binary_path)
 
-    def dual_seed_public_key(self, pin="") -> bytes:
+    def dual_seed_public_key(self, pin: secure_pin.Pin = "") -> bytes:
         apdu = [0x80, 0xD0, 0x04, 0x00]
         if self.auth_type == base.AuthType.PIN:
             result = secure_pin.send_with_pin(self.connection, apdu, b"", pin)
@@ -93,7 +93,7 @@ class Basic(base.Base):
 
         return result
 
-    def dual_seed_load(self, data: bytes, pin="") -> None:
+    def dual_seed_load(self, data: bytes, pin: secure_pin.Pin = "") -> None:
         apdu = [0x80, 0xD0, 0x05, 0x00]
         if self.auth_type == base.AuthType.PIN:
             secure_pin.send_with_pin(self.connection, apdu, data, pin)
@@ -117,7 +117,7 @@ class Basic(base.Base):
 
         return self.connection.send_encrypted([0x80, 0xD3, size, 0x00], b"")
 
-    def generate_seed(self, pin="") -> bytes:
+    def generate_seed(self, pin: secure_pin.Pin = "") -> bytes:
         message = [0x80, 0xD4, 0x00, 0x00]
 
         try:
@@ -288,7 +288,8 @@ class Basic(base.Base):
         # Unknown format, return as-is
         return pubkey
 
-    def decrypt(self, p1: int, pubkey: bytes, encrypted_data: bytes = b"", pin="") -> bytes:
+    def decrypt(self, p1: int, pubkey: bytes, encrypted_data: bytes = b"",
+                pin: secure_pin.Pin = "") -> bytes:
 
         # Validate inputs
         if not self.initialized:
@@ -365,7 +366,7 @@ class Basic(base.Base):
     def initialized(self) -> bool:
         return bool(self._data[1] & Basic._INITIALIZATION_FLAG)
 
-    def load_wrapped_seed(self, seed: bytes, pin="") -> None:
+    def load_wrapped_seed(self, seed: bytes, pin: secure_pin.Pin = "") -> None:
         apdu = [0x80, 0xD0, 0x06, 0x00]
         try:
             if self.auth_type == base.AuthType.PIN:
@@ -383,7 +384,7 @@ class Basic(base.Base):
         if not self.open:
             self.auth_type = base.AuthType.PIN
 
-    def load_seed(self, seed: bytes, pin="") -> None:
+    def load_seed(self, seed: bytes, pin: secure_pin.Pin = "") -> None:
         apdu = [0x80, 0xD0, 0x03, 0x00]
         try:
             if self.auth_type == base.AuthType.PIN:
@@ -625,7 +626,7 @@ class Basic(base.Base):
         return response
 
     def sign(self, data: bytes, derivation: Derivation = Derivation.CURRENT_KEY, key_type: KeyType = KeyType.K1,
-             path: str = "", pin="") -> bytes:
+             path: str = "", pin: secure_pin.Pin = "") -> bytes:
         if self.seed_source == SeedSource.NO_SEED:
             raise exceptions.SeedException("There is no key on the card")
 
@@ -712,7 +713,7 @@ class Basic(base.Base):
         """
         raise NotImplementedError("Basic cards do not support signature_check")
 
-    def verify_pin(self, pin=None) -> Optional[int]:
+    def verify_pin(self, pin: Optional[secure_pin.Pin] = None) -> Optional[int]:
         apdu = [0x80, 0x20, 0x00, 0x00]
         if pin is None:
             try:

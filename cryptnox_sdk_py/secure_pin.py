@@ -20,11 +20,17 @@ import ctypes
 import ctypes.util
 import sys
 from contextlib import contextmanager
+from typing import Union
 
 from . import exceptions
 
 # Card SIGN / VERIFY PIN field: the PIN, right-padded with 0x00 to a fixed 9 bytes.
 PIN_FIELD_LEN = 9
+
+#: Anything accepted where a PIN is expected. ``str`` is the unavoidable
+#: immutable form coming from an input prompt; ``bytes``/``bytearray`` let a
+#: caller keep the cleartext out of the interpreter's string table.
+Pin = Union[str, bytes, bytearray]
 
 
 def wipe(buf) -> None:
@@ -66,13 +72,20 @@ else:
             _munlock(ctypes.c_void_p(addr), ctypes.c_size_t(size))
 
 
-def _validate(pin, pin_name: str) -> None:
-    """Same rule as Base.valid_pin (4-9 digits), for str/bytes/bytearray."""
-    if not 4 <= len(pin) <= 9:
+def validate(pin: Pin, pin_name: str = "pin") -> None:
+    """
+    Raise unless ``pin`` is 4-9 ASCII digits. Accepts str/bytes/bytearray.
+
+    The single source of truth for the PIN rule; ``Base.valid_pin`` delegates
+    here. ``str.isdigit()`` is deliberately not used: it accepts Unicode digits
+    such as ``'١٢٣٤'``, which would then fail with a bare ``ValueError`` when
+    encoded into the card's ASCII PIN field instead of a DataValidationException.
+    """
+    if not 4 <= len(pin) <= PIN_FIELD_LEN:
         raise exceptions.DataValidationException(
             f"The {pin_name} must have between 4 and 9 numeric characters")
     if isinstance(pin, str):
-        digits = pin.isdigit()
+        digits = all("0" <= c <= "9" for c in pin)
     else:
         digits = all(0x30 <= b <= 0x39 for b in pin)  # ASCII '0'..'9'
     if not digits:
@@ -80,7 +93,7 @@ def _validate(pin, pin_name: str) -> None:
 
 
 @contextmanager
-def pin_field(pin, pin_name: str = "pin"):
+def pin_field(pin: Pin, pin_name: str = "pin"):
     """
     Yield the PIN as a locked, wiped-on-exit 9-byte ``bytearray`` (right-padded
     with 0x00), after validating it.
@@ -93,7 +106,7 @@ def pin_field(pin, pin_name: str = "pin"):
     unavoidable immutable copy from the input prompt: we read it character by
     character (no extra encoded copy) but cannot wipe the original.
     """
-    _validate(pin, pin_name)
+    validate(pin, pin_name)
 
     buf = bytearray(PIN_FIELD_LEN)  # already 0x00-padded
     if isinstance(pin, str):
@@ -102,6 +115,10 @@ def pin_field(pin, pin_name: str = "pin"):
     else:
         buf[:len(pin)] = pin
 
+    # VirtualLock/mlock operate on whole pages, not on these 9 bytes. Two nested
+    # pin_field calls landing in the same pymalloc page would unlock it for each
+    # other on the inner exit; no current code path nests them. Give each buffer
+    # its own page if that ever changes.
     # ctypes view must outlive the lock; keep a reference.
     view = (ctypes.c_char * len(buf)).from_buffer(buf)
     addr = ctypes.addressof(view)

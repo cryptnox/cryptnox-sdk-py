@@ -21,6 +21,7 @@ from . import authenticity
 from .custom_bits import CustomBitsBase
 from .user_data import UserDataBase
 from .. import exceptions
+from .. import secure_pin
 from ..binary_utils import binary_to_list, pad_data
 from ..connection import Connection
 from ..crypto_utils import aes_encrypt
@@ -203,14 +204,14 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    def dual_seed_public_key(self, pin: str = "") -> bytes:
+    def dual_seed_public_key(self, pin: secure_pin.Pin = "") -> bytes:
         """
         Get the public key from the card for dual initialization of the cards
 
         :requires:
             - PIN code or challenge-response validated
 
-        :param str pin: PIN code of card if it was opened with a PIN check
+        :param pin: PIN code of card if it was opened with a PIN check
 
         :return: Public key and signature that can be sent into the other card
         :rtype: bytes
@@ -219,14 +220,14 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    def dual_seed_load(self, data: bytes, pin: str = "") -> None:
+    def dual_seed_load(self, data: bytes, pin: secure_pin.Pin = "") -> None:
         """
         Load public key and signature from the other card into the card to generate same seed.
 
         :requires:
             - PIN code or challenge-response validated
 
-        :param str pin: PIN code of card if it was opened with a PIN check
+        :param pin: PIN code of card if it was opened with a PIN check
         :param bytes data: Public key and signature of public key from the other card
         """
 
@@ -253,7 +254,7 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    def generate_seed(self, pin: str = "") -> bytes:
+    def generate_seed(self, pin: secure_pin.Pin = "") -> bytes:
         """
         Generate a seed directly on the card.
 
@@ -354,7 +355,8 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    def decrypt(self, p1: int, pubkey: bytes, encrypted_data: bytes = b"", pin: str = "") -> bytes:
+    def decrypt(self, p1: int, pubkey: bytes, encrypted_data: bytes = b"",
+                pin: secure_pin.Pin = "") -> bytes:
         """
         Decrypt data using ECIES (Elliptic Curve Integrated Encryption Scheme).
 
@@ -374,7 +376,7 @@ class Base(metaclass=abc.ABCMeta):
         :param int p1: 0x00 = Output symmetric key, 0x01 = Decrypt data in card
         :param bytes pubkey: Third party public key in X9.62 uncompressed format (0x04|X|Y, 65 bytes)
         :param bytes encrypted_data: Encrypted data (required when p1=1, must be 16-byte aligned)
-        :param str pin: PIN code (required if no user key auth, right-padded with 0x00)
+        :param pin: PIN code (required if no user key auth, right-padded with 0x00)
         :return: Symmetric key (p1=0) or decrypted data (p1=1)
         :rtype: bytes
 
@@ -430,7 +432,7 @@ class Base(metaclass=abc.ABCMeta):
 
         :param str name: Name of the card owner
         :param str email: Email of the card owner
-        :param str pin: PIN code that will be used to open the card
+        :param pin: PIN code that will be used to open the card
         :param str puk: PUK code that will be used to open the card
         :param bytes pairing_secret: Pairing secret to use with the card
         :param bool nfc_sign: Signature command can be used over NFC, only available on certain type
@@ -466,7 +468,11 @@ class Base(metaclass=abc.ABCMeta):
         data = self._init_data(name, email, pin, puk, pairing_secret, nfc_sign)
 
         payload = pad_data(data)
-        encrypted_payload = aes_encrypt(aes_init_key, iv_init_key, payload)
+        try:
+            # payload carries the initial PIN and PUK in clear.
+            encrypted_payload = aes_encrypt(aes_init_key, iv_init_key, payload)
+        finally:
+            secure_pin.wipe(payload)
         data_init = send_public_key + iv_init_key + encrypted_payload
         apdu_init = [0x80, 0xFE, 0x00, 0x00, 82 + len(encrypted_payload)]
         apdu_init += binary_to_list(data_init)
@@ -486,7 +492,7 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    def load_seed(self, seed: bytes, pin: str = "") -> None:
+    def load_seed(self, seed: bytes, pin: secure_pin.Pin = "") -> None:
         """
         Load the given seed into the Cryptnox card.
 
@@ -600,7 +606,7 @@ class Base(metaclass=abc.ABCMeta):
 
     @abc.abstractmethod
     def sign(self, data: bytes, derivation: Derivation, key_type: KeyType = KeyType.K1,
-             path: str = "", pin: str = "") -> bytes:
+             path: str = "", pin: secure_pin.Pin = "") -> bytes:
         """
         Sign the message using given derivation.
 
@@ -799,20 +805,18 @@ class Base(metaclass=abc.ABCMeta):
         """
         Check if provided pin is valid
 
-        :param str pin: The pin to check if valid
+        The rule itself lives in :func:`secure_pin.validate` so this and the
+        hardened ``secure_pin.pin_field`` path cannot drift apart.
+
+        :param pin: The pin to check if valid
         :param str pin_name: Value used in DataValidationException for pin name
         :return str: Provided pin in str format if valid
 
         :raise DataValidationException: Provided pin is not valid
         """
-        if not 4 <= len(pin) <= 9:
-            raise exceptions.DataValidationException(f"The {pin_name} must have between"
-                                                     f" 4 and 9 numeric characters")
+        secure_pin.validate(pin, pin_name)
 
-        if not pin.isdigit():
-            raise exceptions.DataValidationException(f"The {pin_name} must be numeric.")
-
-        return pin + ("\0" * (9 - len(pin)))
+        return pin + ("\0" * (secure_pin.PIN_FIELD_LEN - len(pin)))
 
     @staticmethod
     @abc.abstractmethod
@@ -830,7 +834,7 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @abc.abstractmethod
-    def verify_pin(self, pin: Optional[str] = None) -> Optional[int]:
+    def verify_pin(self, pin: Optional[secure_pin.Pin] = None) -> Optional[int]:
         """
         Verify PIN code, or query remaining retries without decrementing the counter.
 
