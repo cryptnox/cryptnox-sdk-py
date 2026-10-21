@@ -48,6 +48,10 @@ class Connection(ContextDecorator):
     :var Card self.card: Information about the card.
     """
 
+    # Protected commands sent so far; a single-use user-key grant (applet
+    # 2.0.0+) lapses once this moves past the value it was granted at.
+    protected_commands: int = 0
+
     def __init__(self, index: int = 0, debug: bool = False, conn: List = None, remote: bool = False):
         self.conn = conn[index] if conn and (len(conn) > index) else None
         self.debug: bool = debug
@@ -196,6 +200,11 @@ class Connection(ContextDecorator):
         # this command follows on. 1.6.x applets have no counter -> legacy MAC.
         if self._uses_mac_counter:
             self._mac_counter += 1
+
+        # Every command but MUTUALLY AUTHENTICATE and CHECK USER KEY consumes a
+        # user-key grant on 2.0.0+ applets, even one the card then rejects.
+        if apdu[1] not in (0x11, 0xD6):
+            self.protected_commands += 1
 
         if self.debug:
             # Log APDU header and data length only — the cleartext payload can

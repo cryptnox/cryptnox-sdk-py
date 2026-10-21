@@ -159,8 +159,9 @@ class Base(metaclass=abc.ABCMeta):
                             (4-9 digits).
         """
         new_pin = self.valid_pin(new_pin, pin_name="new pin")
+        opened = self.open
         self._change_secret(0, new_pin)
-        if not self.open:
+        if not opened:
             self.auth_type = AuthType.PIN
 
     def change_puk(self, current_puk: str, new_puk: str) -> None:
@@ -172,8 +173,9 @@ class Base(metaclass=abc.ABCMeta):
         """
         current_puk = self.valid_puk(current_puk, "current puk")
         new_puk = self.valid_puk(new_puk, "new puk")
+        opened = self.open
         self._change_secret(1, new_puk + current_puk)
-        if not self.open:
+        if not opened:
             self.auth_type = AuthType.PIN
 
     def check_init(self) -> None:
@@ -502,6 +504,24 @@ class Base(metaclass=abc.ABCMeta):
         """
 
     @property
+    def auth_type(self) -> AuthType:
+        """
+        How the user authenticated in this session.
+
+        On applet 2.0.0+ a user-key grant covers only the next protected command
+        (SIGN included), so it reads as ``NO_AUTH`` once one has been sent.
+        """
+        if self._auth_type == AuthType.USER_KEY and self.applet_version and self.applet_version[0] >= 2 \
+                and self.connection.protected_commands != self._user_key_grant:
+            self._auth_type = AuthType.NO_AUTH
+        return self._auth_type
+
+    @auth_type.setter
+    def auth_type(self, value: AuthType) -> None:
+        self._auth_type = value
+        self._user_key_grant = self.connection.protected_commands
+
+    @property
     def open(self) -> bool:
         """
         Check if the user has authenticated.
@@ -675,6 +695,7 @@ class Base(metaclass=abc.ABCMeta):
         apdu = [0x80, 0x22, 0x00, 0x00]
         puk = self.valid_puk(puk)
         new_pin = self.valid_pin(new_pin, pin_name="new pin")
+        opened = self.open
 
         try:
             self.connection.send_encrypted(apdu, bytes(puk, 'ascii') + bytes(new_pin, 'ascii'))
@@ -683,7 +704,7 @@ class Base(metaclass=abc.ABCMeta):
         except (exceptions.SecureChannelException, exceptions.PinAuthenticationException) as error:
             raise exceptions.CardNotBlocked("Card is not blocked or pin disabled") from error
 
-        if not self.open:
+        if not opened:
             self.auth_type = AuthType.PIN
 
     @abc.abstractmethod

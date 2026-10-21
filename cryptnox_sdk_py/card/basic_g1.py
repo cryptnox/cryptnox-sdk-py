@@ -94,10 +94,11 @@ class Basic(base.Base):
     def dual_seed_load(self, data: bytes, pin: str = "") -> None:
         if self.auth_type == base.AuthType.PIN:
             pin = self.valid_pin(pin)
+        opened = self.open
 
         self.connection.send_encrypted([0x80, 0xD0, 0x05, 0x00], data + pin.encode("ascii"))
 
-        if not self.open:
+        if not opened:
             self.auth_type = base.AuthType.PIN
 
     @property
@@ -117,6 +118,7 @@ class Basic(base.Base):
     def generate_seed(self, pin: str = "") -> bytes:
         if self.auth_type != base.AuthType.USER_KEY:
             pin = self.valid_pin(pin)
+        opened = self.open
 
         message = [0x80, 0xD4, 0x00, 0x00]
 
@@ -130,7 +132,7 @@ class Basic(base.Base):
 
         self._data[1] |= Basic._SEED_FLAG
 
-        if result and not self.open:
+        if result and not opened:
             self.auth_type = base.AuthType.PIN
 
         return result
@@ -373,6 +375,7 @@ class Basic(base.Base):
     def load_wrapped_seed(self, seed: bytes, pin: str = "") -> None:
         if self.auth_type == base.AuthType.PIN:
             pin = self.valid_pin(pin) or ""
+        opened = self.open
 
         try:
             self.connection.send_encrypted([0x80, 0xD0, 0x06, 0x00], seed + pin.encode("ascii"))
@@ -384,12 +387,13 @@ class Basic(base.Base):
 
         self._data[1] |= Basic._SEED_FLAG
 
-        if not self.open:
+        if not opened:
             self.auth_type = base.AuthType.PIN
 
     def load_seed(self, seed: bytes, pin: str = "") -> None:
         if self.auth_type == base.AuthType.PIN:
             pin = self.valid_pin(pin) or ""
+        opened = self.open
 
         try:
             self.connection.send_encrypted([0x80, 0xD0, 0x03, 0x00], seed + pin.encode("ascii"))
@@ -401,7 +405,7 @@ class Basic(base.Base):
 
         self._data[1] |= Basic._SEED_FLAG
 
-        if not self.open:
+        if not opened:
             self.auth_type = base.AuthType.PIN
 
     @property
