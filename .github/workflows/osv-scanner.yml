@@ -68,15 +68,16 @@ jobs:
               print(line)
           " > combined-requirements.txt
 
-          echo "Installing packages to resolve exact versions..."
-          pip install -r combined-requirements.txt --quiet
-
-          echo "Generating resolved lockfile from installed packages..."
-          pip freeze > installed-requirements.txt
+          # Resolve exact transitive versions with uv. pip 26's resolver hits
+          # "resolution-too-deep" on this lower-bound-only graph; uv's PubGrub
+          # resolver handles it and produces a fully pinned lockfile to scan.
+          echo "Resolving exact versions with uv..."
+          python -m pip install --quiet uv
+          uv pip compile combined-requirements.txt --output-file installed-requirements.txt --quiet
 
           echo "Resolved packages (first 10):"
           head -10 installed-requirements.txt
-          echo "Total: $(wc -l < installed-requirements.txt) packages"
+          echo "Total: $(grep -cE '^[A-Za-z0-9]' installed-requirements.txt) packages"
 
       - name: Install OSV-Scanner
         run: |
@@ -94,13 +95,13 @@ jobs:
           echo ""
 
           set +e
-          osv-scanner --lockfile=installed-requirements.txt
+          osv-scanner --config=osv-scanner.toml --lockfile=installed-requirements.txt
           SCAN_EXIT_CODE=$?
           set -e
 
           echo ""
           echo "Generating SARIF report..."
-          osv-scanner --lockfile=installed-requirements.txt --format=sarif --output=results.sarif 2>&1 || {
+          osv-scanner --config=osv-scanner.toml --lockfile=installed-requirements.txt --format=sarif --output=results.sarif 2>&1 || {
             echo "⚠️  SARIF generation encountered issues"
             echo "    Scan results are still valid - see output above"
           }
@@ -113,6 +114,9 @@ jobs:
           exit $SCAN_EXIT_CODE
 
       - name: Upload SARIF results to GitHub Security
+        # Best-effort: fails with "code scanning not enabled" on forks/repos
+        # without GHAS. Don't sink the job; the scan result above is the real gate.
+        continue-on-error: true
         if: always() && hashFiles('results.sarif') != ''
         uses: github/codeql-action/upload-sarif@99df26d4f13ea111d4ec1a7dddef6063f76b97e9 # v4
         with:

@@ -64,7 +64,8 @@ jobs:
       # 7. Deploy HTML documentation to GitHub Pages (only on push to main;
       #    PRs just build/verify, and lack the deploy token anyway)
       - name: Deploy to GitHub Pages
-        if: github.event_name == 'push'
+        # Only on push to the canonical repo, which has the DOCS_DEPLOY_TOKEN secret
+        if: github.event_name == 'push' && github.repository == 'Cryptnox-Software/cryptnox-sdk-py'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.DOCS_DEPLOY_TOKEN }}

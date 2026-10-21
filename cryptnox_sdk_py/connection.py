@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from . import exceptions
 from . import reader
+from . import secure_pin
 from .binary_utils import (
     binary_to_list,
     list_to_hexadecimal,
@@ -51,6 +52,8 @@ class Connection(ContextDecorator):
     # Protected commands sent so far; a single-use user-key grant (applet
     # 2.0.0+) lapses once this moves past the value it was granted at.
     protected_commands: int = 0
+    # Read at SELECT; unknown until then, which keeps the legacy (1.6.x) channel.
+    applet_version: Optional[List[int]] = None
 
     def __init__(self, index: int = 0, debug: bool = False, conn: List = None, remote: bool = False):
         self.conn = conn[index] if conn and (len(conn) > index) else None
@@ -288,8 +291,13 @@ class Connection(ContextDecorator):
     def _encrypt(self, apdu: List[int], data: bytes,
                  receive_long: bool) -> Tuple[List[int], Union[int, bytes]]:
         padded = pad_data(data)
-        data_enc = aes_encrypt(self._aes_key, self._iv, padded)
-        data_length = len(padded) + 16
+        try:
+            data_enc = aes_encrypt(self._aes_key, self._iv, padded)
+            data_length = len(padded) + 16
+        finally:
+            # Last reachable copy of the cleartext payload — for PIN-bearing
+            # commands the caller's wipe is pointless without this one.
+            secure_pin.wipe(padded)
 
         if receive_long or data_length >= 256:
             cmdh = apdu + [0, data_length >> 8, data_length & 0xFF]

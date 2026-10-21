@@ -9,7 +9,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        python-version: ["3.11", "3.13.7"]
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
