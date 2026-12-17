@@ -87,7 +87,8 @@ class Nft(basic_g1.Basic):
     def user_key_challenge_response_open(self, slot: SlotIndex, signature: bytes) -> bool:
         raise NotImplementedError("")
 
-    def user_key_signature_open(self, slot: SlotIndex, message: bytes, signature: bytes) -> bool:
+    def user_key_signature_open(self, slot: SlotIndex, message: bytes, signature: bytes,
+                                musig2: bool = False) -> bool:
         raise NotImplementedError("")
 
     def signature_check(self, nonce: bytes) -> base.SignatureCheckResult:
